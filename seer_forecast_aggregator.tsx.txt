@@ -1,0 +1,600 @@
+import React, { useState, useEffect } from 'react';
+import { Calendar, MapPin, TrendingUp, Users, Plus, LogIn, LogOut, Home, PlusCircle } from 'lucide-react';
+
+export default function SeerForecastAggregator() {
+  const [user, setUser] = useState(null);
+  const [loginForm, setLoginForm] = useState({ username: '', password: '' });
+  const [forecasts, setForecasts] = useState([]);
+  const [currentPage, setCurrentPage] = useState('home'); // 'home' or 'submit'
+  const [newForecast, setNewForecast] = useState({
+    text: '',
+    startDate: '',
+    endDate: '',
+    location: {
+      continent: '',
+      country: '',
+      state: '',
+      county: '',
+      city: '',
+      business: '',
+      unknown: false
+    }
+  });
+
+  const locationData = {
+    continents: ['Africa', 'Asia', 'Europe', 'North America', 'South America', 'Oceania', 'Antarctica'],
+    countries: {
+      'North America': ['United States', 'Canada', 'Mexico'],
+      'South America': ['Brazil', 'Argentina', 'Chile', 'Colombia', 'Peru'],
+      'Europe': ['United Kingdom', 'France', 'Germany', 'Italy', 'Spain', 'Netherlands'],
+      'Asia': ['China', 'Japan', 'India', 'South Korea', 'Thailand', 'Singapore'],
+      'Africa': ['Nigeria', 'South Africa', 'Egypt', 'Kenya', 'Morocco'],
+      'Oceania': ['Australia', 'New Zealand', 'Fiji'],
+      'Antarctica': []
+    },
+    states: {
+      'United States': ['California', 'New York', 'Texas', 'Florida', 'Illinois', 'Pennsylvania', 'Ohio'],
+      'Canada': ['Ontario', 'Quebec', 'British Columbia', 'Alberta'],
+      'Australia': ['New South Wales', 'Victoria', 'Queensland', 'Western Australia']
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  const loadData = async () => {
+    try {
+      const userResult = await window.storage.get('current_user');
+      if (userResult) {
+        setUser(JSON.parse(userResult.value));
+      }
+
+      const forecastsResult = await window.storage.get('all_forecasts');
+      if (forecastsResult) {
+        setForecasts(JSON.parse(forecastsResult.value));
+      }
+    } catch (error) {
+      console.log('No existing data');
+    }
+  };
+
+  const saveData = async (updatedForecasts) => {
+    try {
+      await window.storage.set('all_forecasts', JSON.stringify(updatedForecasts));
+    } catch (error) {
+      console.error('Error saving data:', error);
+    }
+  };
+
+  const handleLogin = async () => {
+    if (loginForm.username && loginForm.password) {
+      const userData = { username: loginForm.username, loginTime: new Date().toISOString() };
+      setUser(userData);
+      try {
+        await window.storage.set('current_user', JSON.stringify(userData));
+      } catch (error) {
+        console.error('Error saving user:', error);
+      }
+      setLoginForm({ username: '', password: '' });
+    }
+  };
+
+  const handleLogout = async () => {
+    setUser(null);
+    setCurrentPage('home');
+    try {
+      await window.storage.delete('current_user');
+    } catch (error) {
+      console.error('Error logging out:', error);
+    }
+  };
+
+  const formatLocation = (loc) => {
+    if (loc.unknown) return 'Unknown Location';
+    
+    const parts = [];
+    if (loc.business) parts.push(loc.business);
+    if (loc.city) parts.push(loc.city);
+    if (loc.county) parts.push(loc.county);
+    if (loc.state) parts.push(loc.state);
+    if (loc.country) parts.push(loc.country);
+    if (loc.continent) parts.push(loc.continent);
+    
+    return parts.length > 0 ? parts.join(', ') : 'Location not specified';
+  };
+
+  const handleSubmitForecast = async () => {
+    if (!newForecast.text || !newForecast.startDate || !newForecast.endDate) {
+      alert('Please fill in forecast text and date range');
+      return;
+    }
+
+    if (!newForecast.location.unknown && !newForecast.location.continent) {
+      alert('Please select at least a continent or mark location as unknown');
+      return;
+    }
+
+    const forecast = {
+      id: Date.now(),
+      ...newForecast,
+      username: user.username,
+      submittedAt: new Date().toISOString()
+    };
+
+    const updatedForecasts = [...forecasts, forecast];
+    setForecasts(updatedForecasts);
+    await saveData(updatedForecasts);
+
+    setNewForecast({
+      text: '',
+      startDate: '',
+      endDate: '',
+      location: {
+        continent: '',
+        country: '',
+        state: '',
+        county: '',
+        city: '',
+        business: '',
+        unknown: false
+      }
+    });
+    setCurrentPage('home');
+  };
+
+  const locationsMatch = (loc1, loc2) => {
+    if (loc1.unknown && loc2.unknown) return true;
+    if (loc1.unknown || loc2.unknown) return false;
+
+    const fields = ['continent', 'country', 'state', 'county', 'city', 'business'];
+    
+    for (const field of fields) {
+      const val1 = loc1[field]?.toLowerCase().trim();
+      const val2 = loc2[field]?.toLowerCase().trim();
+      
+      if (val1 && val2 && val1 !== val2) return false;
+    }
+    
+    return true;
+  };
+
+  const findOverlappingForecasts = () => {
+    const groups = [];
+
+    forecasts.forEach((forecast) => {
+      let addedToGroup = false;
+
+      for (let group of groups) {
+        const overlaps = group.some(f => 
+          doForecastsOverlap(forecast, f)
+        );
+
+        if (overlaps) {
+          group.push(forecast);
+          addedToGroup = true;
+          break;
+        }
+      }
+
+      if (!addedToGroup) {
+        groups.push([forecast]);
+      }
+    });
+
+    return groups.filter(g => g.length > 1);
+  };
+
+  const doForecastsOverlap = (f1, f2) => {
+    const textSimilar = f1.text.toLowerCase().includes(f2.text.toLowerCase()) ||
+                        f2.text.toLowerCase().includes(f1.text.toLowerCase());
+    
+    const locationMatch = locationsMatch(f1.location, f2.location);
+    
+    const start1 = new Date(f1.startDate);
+    const end1 = new Date(f1.endDate);
+    const start2 = new Date(f2.startDate);
+    const end2 = new Date(f2.endDate);
+    
+    const dateOverlap = start1 <= end2 && start2 <= end1;
+    
+    return textSimilar && locationMatch && dateOverlap;
+  };
+
+  const calculateConsensus = (group) => {
+    const confidence = Math.min(95, 40 + (group.length * 15));
+    const usernames = [...new Set(group.map(f => f.username))];
+    
+    return {
+      forecasts: group,
+      confidence,
+      count: group.length,
+      users: usernames,
+      text: group[0].text,
+      location: group[0].location,
+      dateRange: {
+        start: group[0].startDate,
+        end: group[0].endDate
+      }
+    };
+  };
+
+  const consensusGroups = findOverlappingForecasts().map(calculateConsensus);
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-indigo-900 via-purple-900 to-pink-900 flex items-center justify-center p-4">
+        <div className="bg-white/10 backdrop-blur-lg rounded-2xl p-8 max-w-md w-full border border-white/20 shadow-2xl">
+          <div className="text-center mb-8">
+            <div className="inline-block p-4 bg-white/20 rounded-full mb-4">
+              <TrendingUp className="w-12 h-12 text-white" />
+            </div>
+            <h1 className="text-3xl font-bold text-white mb-2">Seer Forecast</h1>
+            <p className="text-purple-200">Aggregate predictions, discover consensus</p>
+          </div>
+
+          <div className="space-y-4">
+            <input
+              type="text"
+              placeholder="Username"
+              value={loginForm.username}
+              onChange={(e) => setLoginForm({...loginForm, username: e.target.value})}
+              onKeyPress={(e) => e.key === 'Enter' && handleLogin()}
+              className="w-full px-4 py-3 bg-white/20 border border-white/30 rounded-lg text-white placeholder-purple-200 focus:outline-none focus:ring-2 focus:ring-purple-400"
+            />
+            <input
+              type="password"
+              placeholder="Password"
+              value={loginForm.password}
+              onChange={(e) => setLoginForm({...loginForm, password: e.target.value})}
+              onKeyPress={(e) => e.key === 'Enter' && handleLogin()}
+              className="w-full px-4 py-3 bg-white/20 border border-white/30 rounded-lg text-white placeholder-purple-200 focus:outline-none focus:ring-2 focus:ring-purple-400"
+            />
+            <button
+              onClick={handleLogin}
+              className="w-full bg-gradient-to-r from-purple-500 to-pink-500 text-white py-3 rounded-lg font-semibold hover:from-purple-600 hover:to-pink-600 transition flex items-center justify-center gap-2"
+            >
+              <LogIn className="w-5 h-5" />
+              Sign In
+            </button>
+          </div>
+          <p className="text-purple-200 text-sm mt-4 text-center">
+            Authentication stored locally on your device
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-indigo-900 via-purple-900 to-pink-900 p-6">
+      <div className="max-w-6xl mx-auto">
+        {/* Header with Navigation */}
+        <div className="bg-white/10 backdrop-blur-lg rounded-2xl p-6 mb-6 border border-white/20 shadow-xl">
+          <div className="flex justify-between items-center mb-4">
+            <div className="flex items-center gap-3">
+              <TrendingUp className="w-8 h-8 text-purple-300" />
+              <div>
+                <h1 className="text-2xl font-bold text-white">Seer Forecast Aggregator</h1>
+                <p className="text-purple-200 text-sm">Logged in as {user.username}</p>
+              </div>
+            </div>
+            <button
+              onClick={handleLogout}
+              className="flex items-center gap-2 px-4 py-2 bg-white/20 hover:bg-white/30 rounded-lg text-white transition"
+            >
+              <LogOut className="w-4 h-4" />
+              Logout
+            </button>
+          </div>
+
+          {/* Navigation Tabs */}
+          <div className="flex gap-3">
+            <button
+              onClick={() => setCurrentPage('home')}
+              className={`flex items-center gap-2 px-6 py-3 rounded-lg font-semibold transition ${
+                currentPage === 'home'
+                  ? 'bg-gradient-to-r from-purple-500 to-pink-500 text-white'
+                  : 'bg-white/20 text-purple-200 hover:bg-white/30'
+              }`}
+            >
+              <Home className="w-5 h-5" />
+              Consensus Forecasts
+            </button>
+            <button
+              onClick={() => setCurrentPage('submit')}
+              className={`flex items-center gap-2 px-6 py-3 rounded-lg font-semibold transition ${
+                currentPage === 'submit'
+                  ? 'bg-gradient-to-r from-purple-500 to-pink-500 text-white'
+                  : 'bg-white/20 text-purple-200 hover:bg-white/30'
+              }`}
+            >
+              <PlusCircle className="w-5 h-5" />
+              Submit Forecast
+            </button>
+          </div>
+        </div>
+
+        {/* HOME PAGE - Consensus Forecasts */}
+        {currentPage === 'home' && (
+          <div>
+            {consensusGroups.length > 0 ? (
+              <div className="space-y-6">
+                <h2 className="text-3xl font-bold text-white mb-6 flex items-center gap-3">
+                  <Users className="w-8 h-8" />
+                  Active Consensus Forecasts
+                </h2>
+                {consensusGroups.map((consensus, idx) => (
+                  <div key={idx} className="bg-gradient-to-r from-green-500/20 to-emerald-500/20 backdrop-blur-lg rounded-2xl p-8 border border-green-400/40 shadow-2xl">
+                    <div className="flex justify-between items-start mb-4">
+                      <h3 className="text-2xl font-bold text-white pr-4">{consensus.text}</h3>
+                      <div className="text-right flex-shrink-0">
+                        <div className="text-4xl font-bold text-green-300">{consensus.confidence}%</div>
+                        <div className="text-sm text-green-200 uppercase tracking-wide">confidence</div>
+                      </div>
+                    </div>
+                    
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-6 p-4 bg-black/20 rounded-lg">
+                      <div>
+                        <div className="text-purple-300 text-xs uppercase tracking-wide mb-2">Location</div>
+                        <div className="flex items-center gap-2 text-white">
+                          <MapPin className="w-5 h-5 text-green-300" />
+                          <span className="text-lg">{formatLocation(consensus.location)}</span>
+                        </div>
+                      </div>
+                      
+                      <div>
+                        <div className="text-purple-300 text-xs uppercase tracking-wide mb-2">Time Range</div>
+                        <div className="flex items-center gap-2 text-white">
+                          <Calendar className="w-5 h-5 text-green-300" />
+                          <div className="text-sm">
+                            <div>{new Date(consensus.dateRange.start).toLocaleString()}</div>
+                            <div className="text-purple-300">to</div>
+                            <div>{new Date(consensus.dateRange.end).toLocaleString()}</div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-6 p-4 bg-black/20 rounded-lg">
+                      <div className="flex items-center gap-3 text-purple-100">
+                        <Users className="w-5 h-5 text-green-300" />
+                        <span className="font-semibold">
+                          {consensus.count} forecast{consensus.count > 1 ? 's' : ''} from {consensus.users.length} seer{consensus.users.length > 1 ? 's' : ''}
+                        </span>
+                      </div>
+                      <div className="mt-2 text-sm text-purple-200">
+                        Seers: {consensus.users.join(', ')}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="bg-white/10 backdrop-blur-lg rounded-2xl p-12 border border-white/20 shadow-xl text-center">
+                <Users className="w-16 h-16 text-purple-300 mx-auto mb-4" />
+                <h3 className="text-2xl font-bold text-white mb-2">No Consensus Yet</h3>
+                <p className="text-purple-200 mb-6">
+                  When multiple seers predict similar events for the same location and timeframe, consensus forecasts will appear here.
+                </p>
+                <button
+                  onClick={() => setCurrentPage('submit')}
+                  className="bg-gradient-to-r from-purple-500 to-pink-500 text-white px-8 py-3 rounded-lg font-semibold hover:from-purple-600 hover:to-pink-600 transition inline-flex items-center gap-2"
+                >
+                  <Plus className="w-5 h-5" />
+                  Submit Your First Forecast
+                </button>
+              </div>
+            )}
+
+            {/* All Individual Forecasts */}
+            {forecasts.length > 0 && (
+              <div className="mt-8">
+                <h2 className="text-2xl font-bold text-white mb-4">All Forecasts ({forecasts.length})</h2>
+                <div className="space-y-3">
+                  {forecasts.map((forecast) => (
+                    <div key={forecast.id} className="bg-white/10 backdrop-blur-lg rounded-xl p-5 border border-white/20 shadow-lg hover:bg-white/15 transition">
+                      <div className="flex justify-between items-start mb-2">
+                        <p className="text-white font-medium flex-1">{forecast.text}</p>
+                        <span className="text-purple-300 text-sm ml-4">{forecast.username}</span>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm text-purple-200">
+                        <div className="flex items-center gap-2">
+                          <MapPin className="w-4 h-4" />
+                          {formatLocation(forecast.location)}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Calendar className="w-4 h-4" />
+                          {new Date(forecast.startDate).toLocaleString()} - {new Date(forecast.endDate).toLocaleString()}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* SUBMIT PAGE - New Forecast Form */}
+        {currentPage === 'submit' && (
+          <div className="bg-white/10 backdrop-blur-lg rounded-2xl p-8 border border-white/20 shadow-xl">
+            <h2 className="text-2xl font-bold text-white mb-6">Submit New Forecast</h2>
+            <div className="space-y-6">
+              <div>
+                <label className="block text-purple-200 text-sm mb-2 font-semibold">Forecast Description</label>
+                <textarea
+                  placeholder="Describe what you foresee happening..."
+                  value={newForecast.text}
+                  onChange={(e) => setNewForecast({...newForecast, text: e.target.value})}
+                  className="w-full px-4 py-3 bg-white/20 border border-white/30 rounded-lg text-white placeholder-purple-200 focus:outline-none focus:ring-2 focus:ring-purple-400 min-h-32"
+                />
+              </div>
+              
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-purple-200 text-sm mb-2 font-semibold">Start Date & Time</label>
+                  <input
+                    type="datetime-local"
+                    value={newForecast.startDate}
+                    onChange={(e) => setNewForecast({...newForecast, startDate: e.target.value})}
+                    className="w-full px-4 py-3 bg-white/20 border border-white/30 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-purple-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-purple-200 text-sm mb-2 font-semibold">End Date & Time</label>
+                  <input
+                    type="datetime-local"
+                    value={newForecast.endDate}
+                    onChange={(e) => setNewForecast({...newForecast, endDate: e.target.value})}
+                    className="w-full px-4 py-3 bg-white/20 border border-white/30 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-purple-400"
+                  />
+                </div>
+              </div>
+
+              <div className="border border-white/30 rounded-lg p-6 bg-white/5">
+                <div className="flex items-center justify-between mb-4">
+                  <h3 className="text-white font-semibold flex items-center gap-2 text-lg">
+                    <MapPin className="w-5 h-5" />
+                    Location Hierarchy
+                  </h3>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newForecast.location.unknown}
+                      onChange={(e) => setNewForecast({
+                        ...newForecast,
+                        location: { 
+                          continent: '', country: '', state: '', county: '', city: '', business: '',
+                          unknown: e.target.checked 
+                        }
+                      })}
+                      className="w-4 h-4"
+                    />
+                    <span className="text-purple-200 text-sm">Unknown Location</span>
+                  </label>
+                </div>
+
+                {!newForecast.location.unknown && (
+                  <div className="space-y-4">
+                    <div>
+                      <label className="block text-purple-200 text-xs mb-1">Continent *</label>
+                      <select
+                        value={newForecast.location.continent}
+                        onChange={(e) => setNewForecast({
+                          ...newForecast,
+                          location: { ...newForecast.location, continent: e.target.value, country: '', state: '' }
+                        })}
+                        className="w-full px-4 py-2 bg-white/20 border border-white/30 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-purple-400"
+                      >
+                        <option value="" className="bg-gray-800">Select Continent</option>
+                        {locationData.continents.map(continent => (
+                          <option key={continent} value={continent} className="bg-gray-800">{continent}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {newForecast.location.continent && locationData.countries[newForecast.location.continent] && (
+                      <div>
+                        <label className="block text-purple-200 text-xs mb-1">Country (optional)</label>
+                        <select
+                          value={newForecast.location.country}
+                          onChange={(e) => setNewForecast({
+                            ...newForecast,
+                            location: { ...newForecast.location, country: e.target.value, state: '' }
+                          })}
+                          className="w-full px-4 py-2 bg-white/20 border border-white/30 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-purple-400"
+                        >
+                          <option value="" className="bg-gray-800">Select Country</option>
+                          {locationData.countries[newForecast.location.continent].map(country => (
+                            <option key={country} value={country} className="bg-gray-800">{country}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {newForecast.location.country && locationData.states[newForecast.location.country] && (
+                      <div>
+                        <label className="block text-purple-200 text-xs mb-1">State/Province (optional)</label>
+                        <select
+                          value={newForecast.location.state}
+                          onChange={(e) => setNewForecast({
+                            ...newForecast,
+                            location: { ...newForecast.location, state: e.target.value }
+                          })}
+                          className="w-full px-4 py-2 bg-white/20 border border-white/30 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-purple-400"
+                        >
+                          <option value="" className="bg-gray-800">Select State/Province</option>
+                          {locationData.states[newForecast.location.country].map(state => (
+                            <option key={state} value={state} className="bg-gray-800">{state}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="block text-purple-200 text-xs mb-1">County (optional)</label>
+                      <input
+                        type="text"
+                        placeholder="Enter county"
+                        value={newForecast.location.county}
+                        onChange={(e) => setNewForecast({
+                          ...newForecast,
+                          location: { ...newForecast.location, county: e.target.value }
+                        })}
+                        className="w-full px-4 py-2 bg-white/20 border border-white/30 rounded-lg text-white placeholder-purple-200 focus:outline-none focus:ring-2 focus:ring-purple-400"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-purple-200 text-xs mb-1">City (optional)</label>
+                      <input
+                        type="text"
+                        placeholder="Enter city"
+                        value={newForecast.location.city}
+                        onChange={(e) => setNewForecast({
+                          ...newForecast,
+                          location: { ...newForecast.location, city: e.target.value }
+                        })}
+                        className="w-full px-4 py-2 bg-white/20 border border-white/30 rounded-lg text-white placeholder-purple-200 focus:outline-none focus:ring-2 focus:ring-purple-400"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-purple-200 text-xs mb-1">Specific Business/Address (optional)</label>
+                      <input
+                        type="text"
+                        placeholder="Enter specific location"
+                        value={newForecast.location.business}
+                        onChange={(e) => setNewForecast({
+                          ...newForecast,
+                          location: { ...newForecast.location, business: e.target.value }
+                        })}
+                        className="w-full px-4 py-2 bg-white/20 border border-white/30 rounded-lg text-white placeholder-purple-200 focus:outline-none focus:ring-2 focus:ring-purple-400"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex gap-3">
+                <button
+                  onClick={handleSubmitForecast}
+                  className="flex-1 bg-gradient-to-r from-purple-500 to-pink-500 text-white py-4 rounded-lg font-semibold hover:from-purple-600 hover:to-pink-600 transition text-lg"
+                >
+                  Submit Forecast
+                </button>
+                <button
+                  onClick={() => setCurrentPage('home')}
+                  className="px-8 bg-white/20 hover:bg-white/30 text-white py-4 rounded-lg font-semibold transition"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
